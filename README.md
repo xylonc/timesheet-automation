@@ -39,6 +39,8 @@ Every status change goes through one method, `ServiceReport.transition_to()` in 
 
 The two exceptions are kept separate on purpose: one means the request is impossible, the other means it's possible but not yet, or not by you.
 
+The approve button ([service_reports/views.py](service_reports/views.py)) loads the report with `select_for_update()` inside a transaction before calling `transition_to()`. That locks the row on databases that support it, so two admins clicking Approve at the same moment can't both read "Submitted" and both approve it. SQLite has no row locks and instead locks the whole database for each write, so the lock really comes into play once this runs on PostgreSQL.
+
 Why one method instead of setting `report.status = ...` wherever it's needed: if status can be changed from many places, every one of them has to remember every rule, and one forgotten check produces a report that skipped approval. With one choke point, the rules live in one place and can be tested in one place.
 
 ### Access control is default-deny
@@ -58,7 +60,9 @@ Roles are Django groups (`Admin`, `Technician`), created by a data migration so 
 | Login, logout, password reset | Built |
 | Role-based, default-deny page access | Built and tested |
 | Per-user row visibility (`visible_to`) | Built and tested |
-| Report state machine and its preconditions | Built and tested at the model level; not yet wired to buttons in the UI |
+| Report state machine and its preconditions | Built and tested at the model level |
+| Approve button in the report list | Built, admin-only, POST-only |
+| Buttons for the other transitions (submit, email, sign, cancel) | Not built yet |
 | Invoices | Not built (the `invoices` app is an empty placeholder) |
 | Emailing reports, attaching signed PDFs | Not built |
 | Telegram bot for technicians to submit from site | Not built (technicians have a `telegram_id` field ready for it) |
@@ -66,12 +70,24 @@ Roles are Django groups (`Admin`, `Technician`), created by a data migration so 
 
 ## Running it locally
 
-Requires Python 3.12+ and Django 6.
+Requires Python 3.12+.
 
 ```bash
 python -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install django
+pip install -r requirements.txt
+```
+
+Settings are read from a `.env` file in the project root (it's in `.gitignore`, so it's never committed). Create one with:
+
+```
+DJANGO_SECRET_KEY=any-long-random-string-for-local-use
+DJANGO_DEBUG=True
+```
+
+`DJANGO_DEBUG=True` is needed locally because `ALLOWED_HOSTS` is empty, and Django refuses to start with debug off and no allowed hosts.
+
+```bash
 python manage.py migrate        # also creates the Admin and Technician groups
 python manage.py createsuperuser
 python manage.py runserver
@@ -85,7 +101,7 @@ Run the tests:
 python manage.py test
 ```
 
-The tests cover the login and role middleware, per-user visibility, every edge of the state-machine graph, a check that every precondition name points at a real method, and the submit preconditions.
+The tests cover the login and role middleware, per-user visibility, every edge of the state-machine graph, a check that every precondition name points at a real method, the submit preconditions, and the approve view returning 404 for a report that doesn't exist.
 
 ## What I learned
 
