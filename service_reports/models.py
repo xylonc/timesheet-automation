@@ -86,13 +86,13 @@ class ServiceReport(models.Model):
         # dispatched to submitted must have the relevant fields filled out
         errors =[]
         if not self.issue_reported:
-            errors.append("Issue reported must be filled before dispatching.")
+            errors.append("Issue reported must be filled before submitting.")
         if not self.actions_taken:
-            errors.append("Actions taken must be filled before dispatching.")
+            errors.append("Actions taken must be filled before submitting.")
         if not self.equipment_serial:
-            errors.append("Equipment serial must be filled before dispatching.")
+            errors.append("Equipment serial must be filled before submitting.")
         if not self.start_time or not self.end_time:
-            errors.append("Start and end time must be filled before dispatching.")
+            errors.append("Start and end time must be filled before submitting.")
         if errors:
             raise TransitionNotAllowed(", ".join(errors))
         
@@ -102,7 +102,7 @@ class ServiceReport(models.Model):
             raise TransitionNotAllowed("Only admins can approve service reports.")
         if not self.job_date:
             raise TransitionNotAllowed("Job date must be filled before approving.")
-        if not self.warranty:
+        if self.warranty is None:
             raise TransitionNotAllowed("Warranty status must be filled before approving.")
     
     def _check_can_email(self, actor):

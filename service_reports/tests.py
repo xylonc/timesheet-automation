@@ -171,6 +171,13 @@ class StateMachinePreConditionTest(TestCase):
         self.report.end_time = None
         with self.assertRaises(TransitionNotAllowed):
             self.report.transition_to(ServiceReport.Status.SUBMITTED, actor=None)
+
+    def test_approve_allowed_when_not_under_warranty(self):
+        admin = User.objects.create_superuser(username='a', password='pw')
+        self.report.status = ServiceReport.Status.SUBMITTED
+        self.report.warranty = False
+        self.report.transition_to(ServiceReport.Status.APPROVED, actor=admin)
+        self.assertEqual(self.report.status, ServiceReport.Status.APPROVED)
     
 class ApproveServiceReportTest(TestCase):
     def setUp(self):
