@@ -2,7 +2,7 @@
 
 A Django prototype for a Singapore IT field-service company. Technicians go on site to fix customers' computers and write up a service report; the office then retypes that report into separate software to produce the invoice. This project puts the service report in one system so it can flow into the documents that follow without being keyed in twice.
 
-**Status:** prototype, built and delivered to the client in 2026. Not deployed in production. See [What's built and what isn't](#whats-built-and-what-isnt).
+**Status:** prototype built and delivered to the client in 2026. Since then I've been extending it on my own towards a v1, and it isn't deployed in production. See [What's built and what isn't](#whats-built-and-what-isnt).
 
 ## The problem
 
@@ -39,7 +39,12 @@ Every status change goes through one method, `ServiceReport.transition_to()` in 
 
 The two exceptions are kept separate on purpose: one means the request is impossible, the other means it's possible but not yet, or not by you.
 
-The approve button ([service_reports/views.py](service_reports/views.py)) loads the report with `select_for_update()` inside a transaction before calling `transition_to()`. That locks the row on databases that support it, so two admins clicking Approve at the same moment can't both read "Submitted" and both approve it. SQLite has no row locks and instead locks the whole database for each write, so the lock really comes into play once this runs on PostgreSQL.
+Views don't call `transition_to()` directly. They go through `ServiceReport.objects.transition(pk, new_status, actor)`, which opens a transaction, loads the row with `select_for_update()` and only then calls `transition_to()` on that locked copy. Without the lock, two requests could both read "Dispatched", both pass the checks, and one of them would overwrite the other (for example a report ending up Cancelled after it was already Submitted). With it, the second request waits, then sees the new status and gets a clear error. The lock lives in the model rather than in each view, so a new transition endpoint, or the planned Telegram bot, can't forget it.
+
+Two details:
+
+- `transition()` is a queryset method, so it can be chained after `visible_to(user)`. The lookup then only finds reports that user is allowed to see, so once technicians get their own transition buttons, one who edits the report number in the URL gets a 404 instead of changing someone else's report.
+- It locks with `select_for_update(of=("self",))`. For technicians, `visible_to` joins the technician table, and a plain `FOR UPDATE` on PostgreSQL would lock the technician's row as well. `of=("self",)` locks only the service report.
 
 Why one method instead of setting `report.status = ...` wherever it's needed: if status can be changed from many places, every one of them has to remember every rule, and one forgotten check produces a report that skipped approval. With one choke point, the rules live in one place and can be tested in one place.
 
@@ -66,26 +71,41 @@ Roles are Django groups (`Admin`, `Technician`), created by a data migration so 
 | Invoices | Not built (the `invoices` app is an empty placeholder) |
 | Emailing reports, attaching signed PDFs | Not built |
 | Telegram bot for technicians to submit from site | Not built (technicians have a `telegram_id` field ready for it) |
-| PostgreSQL | Planned; the prototype runs on SQLite |
+| PostgreSQL 17 (via Docker Compose) | Built; the app and the test suite run on it |
+| Concurrency test for the transition lock | Not built yet |
 
 ## Running it locally
 
-Requires Python 3.12+.
+Requires Python 3.12+ (the standard python.org build on Windows) and Docker.
+
+**1. Settings.** Copy the example file and fill in your own values:
 
 ```bash
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
+cp .env.example .env            # Windows PowerShell: Copy-Item .env.example .env
+```
+
+`.env` is in `.gitignore`, so it's never committed. Both Django and Docker Compose read it. Write each line as `KEY=value` with no spaces around `=`, and avoid `$` in values: Compose treats `$` as the start of a variable name.
+
+`DJANGO_DEBUG=True` is needed locally because `ALLOWED_HOSTS` is empty, and Django refuses to start with debug off and no allowed hosts.
+
+**2. Database.** Start PostgreSQL in Docker:
+
+```bash
+docker compose up -d db
+docker compose ps               # wait until the status says (healthy)
+```
+
+It listens only on `127.0.0.1`, on the port set by `POSTGRES_PORT` in `.env`. The data is kept in a Docker volume, so it survives `docker compose down`. `docker compose down -v` wipes it.
+
+**3. Python environment.**
+
+```bash
+python -m venv .venv
+source .venv/bin/activate       # Windows: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ```
 
-Settings are read from a `.env` file in the project root (it's in `.gitignore`, so it's never committed). Create one with:
-
-```
-DJANGO_SECRET_KEY=any-long-random-string-for-local-use
-DJANGO_DEBUG=True
-```
-
-`DJANGO_DEBUG=True` is needed locally because `ALLOWED_HOSTS` is empty, and Django refuses to start with debug off and no allowed hosts.
+**4. Run it.**
 
 ```bash
 python manage.py migrate        # also creates the Admin and Technician groups
@@ -95,7 +115,7 @@ python manage.py runserver
 
 Then open http://127.0.0.1:8000 and log in.
 
-Run the tests:
+Run the tests (the database container must be running; Django creates and drops a separate test database each run):
 
 ```bash
 python manage.py test

@@ -3,6 +3,7 @@ from customers.models import Customer
 from technicians.models import Technician
 from core.permissions import Roles
 from .exceptions import InvalidTransition, TransitionNotAllowed
+from django.db import transaction
 
 
 class ServiceReportQuerySet(models.QuerySet):
@@ -10,6 +11,13 @@ class ServiceReportQuerySet(models.QuerySet):
         if user.is_superuser or user.groups.filter(name=Roles.ADMIN).exists():
             return self
         return self.filter(technician__user=user)
+
+    def transition(self, pk , new_status, actor):
+        with transaction.atomic():
+            locked = self.select_for_update(of=("self",)).get(pk=pk)
+            locked.transition_to(new_status, actor)
+        return locked 
+
 
 
 class ServiceReport(models.Model):
